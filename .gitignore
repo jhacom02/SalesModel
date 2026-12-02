@@ -1,0 +1,9 @@
+# 제외
+.env
+.cursorignore
+.venv/
+__pycache__/
+.cursor/
+
+# GitHub 100MB 초과 — 별도 전달
+data/advanced/bus_ridership__2021_2026.parquet
