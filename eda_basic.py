@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""서울 상권 Basic EDA: LightGBM 11개 기준변수 + 외부변수 1개씩 비교."""
+"""서울 상권 Basic EDA: 외부변수 20개 스크리닝."""
 
 import os
 import time
@@ -295,7 +295,7 @@ def make_candidates(sales_panel, industry_codes):
 
 
 def evaluate(panel, targets, columns):
-    """타깃별 Expanding Window. 모델별·후보별 동일 표본 및 파라미터 사용."""
+    """타깃 분기마다 학습구간을 늘리는 Expanding Window Walk-Forward."""
     frames = []
     for quarter in targets:
         target = pd.Period(quarter, freq="Q")
@@ -396,12 +396,16 @@ def display_year(year, lgbm, qoq, rows):
     improvement = pd.concat([lift_fixed_fmt, lift_cand_fmt], ignore_index=True).rename(
         columns={"Macro_F1": "Macro-F1", "Precision": "Precision@Top20%"})
 
-    print(f"\n[{year}년 절대 성능]\n{absolute.to_string(index=False)}")
-    print(f"\n[{year}년 개선폭]\n{improvement.to_string(index=False)}")
+    table_no = {2025: 1, 2026: 3}[year]
+    print(f"\n<표 {table_no}. {year}년 절대 성능>")
+    print(absolute.to_string(index=False))
+    print(f"\n<표 {table_no + 1}. {year}년 개선폭>")
+    print(improvement.to_string(index=False))
     return absolute, improvement
 
 
 def main():
+    print("Basic EDA 시작")
     panel = load_sales_panel()
     sales_raw = load_raw("sales")
     industry_codes = set(sales_raw["서비스_업종_코드"].dropna().astype(str).str.upper())
@@ -420,10 +424,12 @@ def main():
     keys = pd.MultiIndex.from_frame(panel[["market_code", "period"]])
     panel["same_sample"] = keys.map((valid[0] & valid[1]).to_dict()).fillna(False).to_numpy(dtype=bool)
     panel["historical_qoq"] = keys.map(hist_medians["qoq"].to_dict()).to_numpy(dtype=float)
+    print(f"패널·후보변수 준비 완료 (후보 {len(CANDIDATES)}개)")
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     with pd.ExcelWriter(OUTPUT, engine="openpyxl") as writer:
         for year, targets in TEST_PERIODS.items():
+            print(f"\n[{year}년] 평가 시작")
             lgbm_pred = evaluate(panel, targets, BASE_FEATURES)
             qoq_pred = evaluate_qoq(panel, targets)
             if not lgbm_pred[["market_code", "target_period"]].equals(

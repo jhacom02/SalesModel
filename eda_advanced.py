@@ -1,4 +1,4 @@
-"""서울 상권 Advanced EDA: 교통·개별공시지가·점포 외부변수 12개 비교."""
+"""서울 상권 Advanced EDA: 외부변수 12개 스크리닝."""
 
 from pathlib import Path
 
@@ -22,7 +22,8 @@ STORE_FEATURES_FILE = ADVANCED_DIR / "store_features__2021_2026.parquet"
 LANDPRICE_FILE = ADVANCED_DIR / "landprice__2021_2026.parquet"
 MARKET_PNU_FILE = ADVANCED_DIR / "market_pnu.parquet"
 SUBWAY_FILE = ADVANCED_DIR / "subway_ridership__2021_2026.parquet"
-BUS_FILE = ADVANCED_DIR / "bus_ridership__2021_2026.parquet"
+BUS_DAILY_FILE = ADVANCED_DIR / "bus_ridership__2021_2026.parquet"
+BUS_FILE = ADVANCED_DIR / "bus_ridership_compressed__2021_2026.parquet"
 SUBWAY_XY_FILE = ADVANCED_DIR / "subway_station_xy.parquet"
 BUS_XY_FILE = ADVANCED_DIR / "bus_stop_xy.parquet"
 BOUNDARY_FILE = ADVANCED_DIR / "area_market_boundary.parquet"
@@ -377,11 +378,27 @@ def build_subway_features(boundary):
     )
 
 
+def load_bus_ridership():
+    """분기 압축본 사용. 없으면 일별 원본으로 1회 생성(원본은 유지)."""
+    if BUS_FILE.exists():
+        print("버스 분기 압축본 로드")
+        raw = pd.read_parquet(BUS_FILE)
+    else:
+        print("버스 분기 압축본 없음 → 일별 원본으로 생성 중")
+        raw = aggregate_ridership(
+            require_file(BUS_DAILY_FILE),
+            [("STOPS_ID", "stop_key", normalize_code)],
+        )
+        raw.to_parquet(BUS_FILE, index=False)
+        print(f"버스 분기 압축본 저장: {BUS_FILE.relative_to(ROOT)}")
+    raw = raw.copy()
+    raw["stop_key"] = normalize_code(raw["stop_key"])
+    raw["period"] = pd.PeriodIndex(raw["period"].astype(str), freq="Q")
+    return raw[["stop_key", "period", "boardings", "weekend_boardings"]]
+
+
 def build_bus_features(boundary):
-    raw = aggregate_ridership(
-        BUS_FILE,
-        [("STOPS_ID", "stop_key", normalize_code)],
-    )
+    raw = load_bus_ridership()
     points = pd.read_parquet(require_file(BUS_XY_FILE))
     points["stop_key"] = normalize_code(points["STND_BSST_ID"])
     points = points.dropna(subset=["stop_key"]).drop_duplicates("stop_key")
@@ -537,6 +554,7 @@ def build_industry_diversity():
         if len(industry_codes) > 1
         else 0
     )
+    # 정보 누수 방지: 관측 분기를 +1해 다음 분기에 연결
     diversity["period"] = diversity["period"] + 1
     return diversity[
         ["market_code", "period", "industry_diversity"]
@@ -643,6 +661,7 @@ def add_same_sample(panel):
 
 
 def evaluate(panel, targets, columns):
+    """타깃 분기마다 학습구간을 늘리는 Expanding Window Walk-Forward."""
     frames = []
     for quarter in targets:
         target = pd.Period(quarter, freq="Q")
@@ -860,12 +879,16 @@ def display_year(year, lgbm, qoq, rows):
         }
     )
 
-    print(f"\n[{year}년 절대 성능]\n{absolute.to_string(index=False)}")
-    print(f"\n[{year}년 개선폭]\n{improvement.to_string(index=False)}")
+    table_no = {2025: 1, 2026: 3}[year]
+    print(f"\n<표 {table_no}. {year}년 절대 성능>")
+    print(absolute.to_string(index=False))
+    print(f"\n<표 {table_no + 1}. {year}년 개선폭>")
+    print(improvement.to_string(index=False))
     return absolute, improvement
 
 
 def main():
+    print("Advanced EDA 시작")
     panel = load_sales_panel()
     candidate_features = build_candidate_features(panel)
     panel = panel.merge(
@@ -875,10 +898,12 @@ def main():
         validate="one_to_one",
     )
     panel = add_same_sample(panel)
+    print(f"패널·후보변수 준비 완료 (후보 {len(CANDIDATES)}개)")
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     with pd.ExcelWriter(OUTPUT, engine="openpyxl") as writer:
         for year, targets in TEST_PERIODS.items():
+            print(f"\n[{year}년] 평가 시작")
             base_prediction = evaluate(panel, targets, BASE_FEATURES)
             qoq_prediction = evaluate_qoq(panel, targets)
             if not base_prediction[

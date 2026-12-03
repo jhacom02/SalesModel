@@ -229,13 +229,15 @@ def results_table(results: pd.DataFrame) -> pd.DataFrame:
 
 
 if __name__ == "__main__":
+    print("기준 모델 비교 시작")
     panel = add_growth_baselines(load_panel())
+    print("패널 로드 완료")
     out = ROOT / "outputs" / "model_compare_results.xlsx"
     out.parent.mkdir(parents=True, exist_ok=True)
     with pd.ExcelWriter(out, engine="openpyxl") as writer:
-        for year, targets in TEST_PERIODS.items():
+        for index, (year, targets) in enumerate(TEST_PERIODS.items(), start=1):
             table = results_table(predict_year(panel, targets))
-            print(f"\n[{year}년 평가] 모델별 성능")
+            print(f"\n<표 {index}. {year}년 모델별 성능 비교>")
             print(table.to_string(index=False))
             table.to_excel(writer, sheet_name=f"{year}년", index=False)
     print(f"\n저장: {out}")
